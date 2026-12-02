@@ -4,6 +4,17 @@
 [![Release](https://img.shields.io/github/v/release/marselsel/Lexware-MCP-Server)](https://github.com/marselsel/Lexware-MCP-Server/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+> **Status: no longer actively developed.**
+> Since November 2026, Lexware provides its own hosted MCP server:
+> [Lexware MCP](https://www.lexware.de/funktionen/lexware-mcp/). For most people that is
+> now the easier path: no hosting, no API key, sign-in directly with Lexware.
+>
+> This project stays available under the MIT license and keeps working. There will be no
+> new features or support here. Forks are welcome.
+>
+> Thanks to everyone who used it. And a small wink towards Lexware: we were almost half a
+> year earlier. :)
+
 An open-source, self-hostable **[MCP](https://modelcontextprotocol.io) server** for the
 [Lexware Office](https://developers.lexware.io/docs/) accounting API. Run your own instance,
 connect it to Claude, and let an agent read your invoices, vouchers, contacts and articles —
