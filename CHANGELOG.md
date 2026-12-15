@@ -172,6 +172,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checks, so it silently described an empty tool surface. Nothing consumed it.
 
 ### Documented
+- README status: maintained again. Lexware's own hosted MCP server is the easier path for reading and
+  creating documents, but it returns receipts only as embedded PDFs, which claude.ai and Claude Cowork
+  never pass to the model, and it cannot upload files. The note now says what this server is for.
 - Why no tool declares an `outputSchema`: the spec makes it binding, Lexware's payloads are
   open-ended, and Claude's clients still fail on declared output schemas (anthropics/claude-ai-mcp
   #673, #485, #1016). Recorded in `src/tools/shared.ts` and pinned by a test, so adding one is a
