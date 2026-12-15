@@ -9,7 +9,11 @@ export function registerProfileTools(server: McpServer, client: LexwareClient): 
       name: "get-profile",
       title: "Get organization profile",
       description:
-        "Get the authenticated Lexware organization's profile (company name, tax type, etc.). Useful to verify the connection works.",
+        "Get the connected Lexware organization's profile: companyName, taxType (net, gross, vatfree), " +
+        "smallBusiness (Kleinunternehmer: no VAT on documents), distanceSalesPrinciple (ORIGIN or DESTINATION; " +
+        "absent until set) and businessFeatures (INVOICING; INVOICING_PRO, which English documents, foreign " +
+        "recipients, XRechnung and print layouts need; BOOKKEEPING). Read it before creating documents that " +
+        "depend on these settings. Also a quick check that the connection works.",
       annotations: RO,
     },
     async () => {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DOCUMENT_DATE_FORMAT } from "./dates.js";
 import { DEFAULT_PAGE_SIZE } from "./shared.js";
 
 /**
@@ -61,8 +62,8 @@ export const versionParam = (noun: string) =>
 export const additionalFieldsParam = jsonObj(z.record(z.string(), z.unknown()))
   .optional()
   .describe(
-    "Extra Lexware body fields not covered by this tool's parameters (e.g. xRechnung), merged into the " +
-      "request as-is. Use only for valid API fields the tool doesn't already expose.",
+    "Extra Lexware body fields not covered by this tool's parameters, merged into the request as-is. " +
+      "Use only for valid API fields the tool doesn't already expose.",
   );
 
 /**
@@ -125,10 +126,14 @@ export const lineItemSchema = z
     unitName: z.string().optional().describe('e.g. "piece", "hour".'),
     unitPrice: moneySchema.optional(),
     optional: jsonBool(z.boolean().optional()).describe(
-      "Optional line item (Optionale Position): shown with its price but NOT counted in the document total.",
+      "Quotations only. Optional line item (Optionale Position): shown with its price but NOT counted in the " +
+        "document total. A quotation with optional or alternative items cannot be followed up by an order " +
+        "confirmation, delivery note or invoice (Lexware answers 406).",
     ),
     alternative: jsonBool(z.boolean().optional()).describe(
-      "Alternative line item (Alternativposition): an alternative to another position; not counted in the total.",
+      "Quotations only. Alternative position (Alternativposition), not counted in the total. Lexware takes it " +
+        "only on an entry of a line item's `subItems` array, where it must be true: the alternative is a " +
+        "subitem of the position it stands in for. Same follow-up restriction as `optional`.",
     ),
   })
   .passthrough();
@@ -162,7 +167,20 @@ export const taxConditionsSchema = z
 
 export const shippingConditionsSchema = z
   .object({
-    shippingType: z.string().describe('e.g. "service", "delivery", "none".'),
+    shippingType: z
+      .string()
+      .describe(
+        '"service" or "delivery" (on shippingDate), "serviceperiod" or "deliveryperiod" (from shippingDate ' +
+          'to shippingEndDate), or "none" (no date at all).',
+      ),
+    shippingDate: z
+      .string()
+      .optional()
+      .describe(`Service or delivery date; required unless shippingType is "none". Takes ${DOCUMENT_DATE_FORMAT}.`),
+    shippingEndDate: z
+      .string()
+      .optional()
+      .describe("End of a serviceperiod/deliveryperiod, not before shippingDate. Same format as shippingDate."),
   })
   .passthrough();
 
@@ -182,7 +200,7 @@ export const paymentConditionsSchema = z
 
 /** Fields common to every voucher document; specific shapes spread this. */
 const baseDocumentShape = {
-  voucherDate: z.string().describe("ISO date/dateTime of the document."),
+  voucherDate: z.string().describe(`Document date: ${DOCUMENT_DATE_FORMAT}.`),
   address: jsonObj(addressSchema),
   lineItems: jsonObj(z.array(lineItemSchema).min(1).max(300)),
   totalPrice: jsonObj(
@@ -246,16 +264,41 @@ const baseDocumentShape = {
     ),
 } as const;
 
+/**
+ * XRechnung settings on an invoice. Typed rather than left to `additionalFields`, which is
+ * where it lived before: the rules around it are exactly what produces a 406, and a
+ * parameter is where the model reads them.
+ */
+const xRechnungSchema = z
+  .object({
+    buyerReference: z
+      .string()
+      .describe(
+        "The customer's Leitweg-ID for this invoice only, overriding the one stored on the contact. An empty " +
+          "string makes a regular invoice for a contact that is set up for XRechnung. Lexware rejects a " +
+          "buyerReference (406) when the contact has neither a Leitweg-ID nor a vendor number at the customer.",
+      ),
+  })
+  .passthrough();
+
 /** Invoice (draft or finalized): base fields + required shippingConditions. */
 export const invoiceInputShape = {
   ...baseDocumentShape,
   shippingConditions: jsonObj(shippingConditionsSchema),
+  xRechnung: jsonObj(xRechnungSchema)
+    .optional()
+    .describe(
+      "XRechnung settings. An invoice whose address.contactId is a contact with XRechnung data becomes an " +
+        'XRechnung by itself: it then needs taxConditions.taxType "net" and quantity, unitName and name on every ' +
+        "non-text line item; company data and print layout are checked when it is finalized. Omit to use the " +
+        "contact's Leitweg-ID.",
+    ),
 } as const;
 
 /** Quotation: base fields + expirationDate (no shippingConditions). */
 export const quotationInputShape = {
   ...baseDocumentShape,
-  expirationDate: z.string().describe("ISO date the quotation is valid until."),
+  expirationDate: z.string().describe(`Required. Last day the quotation is valid: ${DOCUMENT_DATE_FORMAT}.`),
 } as const;
 
 /**

@@ -57,7 +57,7 @@ const FINALIZE_TOOLS = [
   "create-finalized-credit-note",
   "create-finalized-order-confirmation",
   "create-finalized-delivery-note",
-  "create-finalized-dunning",
+  // no create-finalized-dunning: Lexware creates every dunning as a draft and cannot finalize one
   // expansion: destructive article delete (finalize tier)
   "delete-article",
   // event-subscription create + delete are gated together in the finalize tier: a webhook

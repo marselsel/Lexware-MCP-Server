@@ -66,7 +66,9 @@ export function registerArticleWriteTools(server: McpServer, client: LexwareClie
     {
       name: "create-article",
       title: "Create article",
-      description: "Create a new article (product or service).",
+      description:
+        "Create a new article (product or service). Lexware does not stop duplicates, so look it up with " +
+        "list-articles (articleNumber or gtin) first.",
       inputSchema: { ...articleInputShape, additionalFields: additionalFieldsParam },
       annotations: WRITE,
     },

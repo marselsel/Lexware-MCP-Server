@@ -1,6 +1,7 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
 import type { McpServer, StandardSchemaWithJSON } from "skybridge/server";
 import { z } from "zod";
+import { DEFAULT_APP_BASE_URL } from "../config.js";
 import type { LexwareClient } from "../lexware/client.js";
 import { LexwareApiError } from "../lexware/errors.js";
 import {
@@ -22,9 +23,10 @@ import {
   quotationInputShape,
   sizeParam,
 } from "./schemas.js";
+import { normalizeDocumentDates } from "./dates.js";
 import { fileOutputParam } from "./file-content.js";
 import type { FinalizeConfirmation } from "./finalize-confirmation.js";
-import { DESTRUCTIVE, LOCAL_RO, RO, WRITE, binaryResult, pagedResult, text } from "./shared.js";
+import { DESTRUCTIVE, LOCAL_RO, RO, WRITE, appLink, binaryResult, pagedResult, text } from "./shared.js";
 
 /**
  * A tool's `inputSchema`: the raw field shape skybridge's `registerTool` takes.
@@ -43,6 +45,15 @@ interface DocType {
   path: string;
   /** Human label, e.g. "credit note". */
   label: string;
+  /** Web-app permalink segment, e.g. "creditnotes" (see DEEPLINK_RESOURCES). */
+  deeplink: (typeof DEEPLINK_RESOURCES)[number];
+  /**
+   * What Lexware requires of this type that its schema cannot say: which documents it can
+   * follow up, and what has to be copied from the predecessor. Shown in the create tools.
+   * Lexware's own MCP server states these rules in its tool descriptions; without them the
+   * model finds each one out through a 406.
+   */
+  note: string;
   /** Create-body schema; null means read-only (no create tools). */
   schema: ToolInputShape | null;
   /** Whether `?finalize=true` issuing is supported. */
@@ -56,16 +67,69 @@ interface DocType {
   eInvoice: boolean;
 }
 
+/** Copying rule shared by the credit note and the dunning, which restate an invoice. */
+const COPY_INVOICE_ITEMS =
+  "Copy the invoice's line items 1:1 (same order, type, id, name, description, quantity, unitName, unitPrice) " +
+  "and its address unchanged; never replace them with a summary line.";
+
 const DOC_TYPES: DocType[] = [
-  { key: "invoice", path: "invoices", label: "invoice", schema: invoiceInputShape, finalize: true, eInvoice: true },
-  { key: "quotation", path: "quotations", label: "quotation", schema: quotationInputShape, finalize: true, eInvoice: false },
-  { key: "credit-note", path: "credit-notes", label: "credit note", schema: genericDocumentInputShape, finalize: true, eInvoice: true },
-  { key: "order-confirmation", path: "order-confirmations", label: "order confirmation", schema: genericDocumentInputShape, finalize: true, eInvoice: false },
-  { key: "delivery-note", path: "delivery-notes", label: "delivery note", schema: genericDocumentInputShape, finalize: true, eInvoice: false },
-  { key: "dunning", path: "dunnings", label: "dunning", schema: genericDocumentInputShape, finalize: true, eInvoice: false },
+  {
+    key: "invoice", path: "invoices", label: "invoice", deeplink: "invoices", schema: invoiceInputShape, finalize: true, eInvoice: true,
+    note:
+      "Standalone, or as a follow-up of a quotation, order confirmation or delivery note. A finalized invoice " +
+      "is corrected with a credit note, never changed.",
+  },
+  {
+    key: "quotation", path: "quotations", label: "quotation", deeplink: "quotations", schema: quotationInputShape, finalize: true, eInvoice: false,
+    note:
+      "expirationDate is required. Order confirmations, delivery notes and invoices follow it up with its id " +
+      "as precedingSalesVoucherId, unless it has optional or alternative items (406). Accepted or rejected is " +
+      "set by the user in the web app.",
+  },
+  {
+    key: "credit-note", path: "credit-notes", label: "credit note", deeplink: "creditnotes", schema: genericDocumentInputShape, finalize: true, eInvoice: true,
+    note:
+      "A standalone refund, or with precedingSalesVoucherId a credit note against an invoice, which must not " +
+      `be a draft and can have only one. ${COPY_INVOICE_ITEMS} The printed credit note does not show the ` +
+      "invoice number: put it in introduction.",
+  },
+  {
+    key: "order-confirmation", path: "order-confirmations", label: "order confirmation", deeplink: "orderconfirmations", schema: genericDocumentInputShape, finalize: true, eInvoice: false,
+    note: "Standalone, or as a follow-up of a quotation.",
+  },
+  {
+    key: "delivery-note", path: "delivery-notes", label: "delivery note", deeplink: "deliverynotes", schema: genericDocumentInputShape, finalize: true, eInvoice: false,
+    note:
+      "Standalone, or as a follow-up of a quotation, order confirmation or invoice. A delivery note carries no " +
+      "payment conditions, totals or discounts; unit prices are optional.",
+  },
+  // finalize: false — Lexware creates every dunning as a draft and cannot finalize one; its own
+  // MCP server says so ("Dunnings are always drafts and cannot be finalized"). A
+  // create-finalized-dunning tool would report a legally binding document that does not exist.
+  {
+    key: "dunning", path: "dunnings", label: "dunning", deeplink: "dunnings", schema: genericDocumentInputShape, finalize: false, eInvoice: false,
+    note:
+      "Exists only as a follow-up of an invoice or down payment invoice, so precedingSalesVoucherId is " +
+      `required. ${COPY_INVOICE_ITEMS} Its taxConditions must match the invoice. Add further items (e.g. a ` +
+      "dunning fee) only when the user asks for them, and put the invoice number and amount in introduction. " +
+      "A dunning is always a draft: Lexware cannot finalize one, but it still has a PDF.",
+  },
   // down-payment-invoices are GET-only (no create/finalize) but still have a finalized PDF via /{id}/file.
-  { key: "down-payment-invoice", path: "down-payment-invoices", label: "down payment invoice", schema: null, finalize: false, eInvoice: true },
+  { key: "down-payment-invoice", path: "down-payment-invoices", label: "down payment invoice", deeplink: "downpaymentinvoices", schema: null, finalize: false, eInvoice: true, note: "" },
 ];
+
+/**
+ * Said once for every create tool. The previous wording claimed the body was "carried over"
+ * from the predecessor, which is not what Lexware does: the request still has to carry the
+ * whole document (Lexware's own pursue tools instruct copying the line items 1:1).
+ */
+const FOLLOW_UP_RULE =
+  "precedingSalesVoucherId only links the new document to the one it follows up: Lexware copies nothing from " +
+  "it, so the full body is still required, and a step outside the document chain is rejected (406).";
+
+const PRECEDING_PARAM =
+  "Id of the document this one follows up (quotation → order confirmation → delivery note / invoice; " +
+  "invoice → credit note / dunning). Lexware links the two and copies nothing, so send the full body as well.";
 
 /** Document resource paths — the `resourceType` enum for get-document-file. */
 const DOC_FILE_PATHS = DOC_TYPES.map((d) => d.path) as [string, ...string[]];
@@ -346,7 +410,7 @@ export function registerDocumentReadTools(
       name: "get-voucherlist",
       title: "List vouchers",
       description:
-        "Search the voucher list — the primary index of all financial documents (invoices, credit notes, quotations, etc.). voucherType and voucherStatus both default to 'any', which matches all. Results are paged. Filter by createdDate*/updatedDate* to see only what is new or changed since a given day, and by voucherNumber to look a single document up by its number.",
+        "Search the voucher list — the primary index of all financial documents (invoices, credit notes, quotations, etc.). voucherType and voucherStatus both default to 'any', which matches all. Results are paged. Filter by createdDate*/updatedDate* to see only what is new or changed since a given day, and by voucherNumber to look a single document up by its number. Lexware fails a search past 10,000 hits, so narrow the dates for a large account. Dunnings are not listed: Lexware files them under their invoice.",
       inputSchema: {
         voucherType: voucherFilterParam(VOUCHER_TYPES)
           .describe("One type, or several as an array/comma-separated list. 'any' must stand alone."),
@@ -748,7 +812,11 @@ export function registerDocumentReadTools(
       name: "get-document-link",
       title: "Build Lexware web-app link",
       description:
-        "Build a deeplink that opens a document directly in the Lexware web app (works when logged into Lexware). Use this to let the user view/print a document; do not use it to fetch raw PDF bytes.",
+        "Build a link that opens a document, bookkeeping voucher or contact in the Lexware web app (the user must " +
+        "be logged in there). For viewing, printing or finishing something in the web app; not for fetching the " +
+        'file (get-document-file does that). action "edit" opens the editor only while a sales document is a ' +
+        "draft or a bookkeeping voucher is unchecked; otherwise Lexware shows the view page. The create tools " +
+        "already return this link for what they create.",
       inputSchema: {
         resourceType: z.enum(DEEPLINK_RESOURCES),
         id: z.string(),
@@ -757,8 +825,7 @@ export function registerDocumentReadTools(
       annotations: LOCAL_RO,
     },
     async ({ resourceType, id, action }) => {
-      // Lexware permalink format: {app}/permalink/{resourceType}/{action}/{id}
-      const url = `${appBaseUrl}/permalink/${resourceType}/${action}/${encodeURIComponent(id)}`;
+      const url = appLink(appBaseUrl, resourceType, action, id);
       return { structuredContent: { url }, content: text(`Open in Lexware: ${url}`) };
     },
   );
@@ -778,7 +845,11 @@ function optionalShape(shape: ToolInputShape): ToolInputShape {
 }
 
 /** Draft-creation tools for every writable document type. Registered with the drafts tier. */
-export function registerDocumentDraftTools(server: McpServer, client: LexwareClient): void {
+export function registerDocumentDraftTools(
+  server: McpServer,
+  client: LexwareClient,
+  appBaseUrl: string = DEFAULT_APP_BASE_URL,
+): void {
   for (const doc of DOC_TYPES) {
     if (!doc.schema) continue;
     server.registerTool(
@@ -786,27 +857,25 @@ export function registerDocumentDraftTools(server: McpServer, client: LexwareCli
         name: `create-draft-${doc.key}`,
         title: `Create draft ${doc.label}`,
         description:
-          `Create a DRAFT ${doc.label} (editable, not legally issued). Provide the full document body for a ` +
-          `standalone document; with precedingSalesVoucherId the body (line items/contact) is carried over ` +
-          `from that preceding voucher — dunnings can ONLY be created this way (pursue from an invoice). ` +
-          `To ISSUE a legally-binding document, use create-finalized-${doc.key} instead (finalize tier).`,
+          `Create a DRAFT ${doc.label}: not legally issued, and changeable only in the Lexware web app — the API ` +
+          `can neither edit nor finalize a draft afterwards. ${doc.note} ${FOLLOW_UP_RULE}` +
+          (doc.finalize
+            ? ` To ISSUE a legally binding ${doc.label} in one step, use create-finalized-${doc.key} instead (finalize tier).`
+            : "") +
+          " The result includes a link that opens the draft in the web app.",
         inputSchema: {
           ...optionalShape(doc.schema),
-          precedingSalesVoucherId: z
-            .string()
-            .optional()
-            .describe(
-              "Create as a follow-up of this preceding sales voucher id (e.g. quotation→order-confirmation→" +
-                "invoice, invoice→credit-note/dunning). POSTs ?precedingSalesVoucherId={id}.",
-            ),
+          precedingSalesVoucherId: z.string().optional().describe(PRECEDING_PARAM),
           // Accepted only to fail LOUDLY: finalizing moved to create-finalized-* (finalize
           // tier). Without these params the SDK would silently strip a stale finalize=true
           // and create a draft while the caller believed it issued a binding document.
           finalize: jsonBool(z.boolean().optional()).describe(
-            `MOVED — create-draft-${doc.key} no longer finalizes. Use create-finalized-${doc.key} (finalize tier) to issue a legally-binding document.`,
+            doc.finalize
+              ? `MOVED — create-draft-${doc.key} no longer finalizes. Use create-finalized-${doc.key} (finalize tier) to issue a legally-binding document.`
+              : `Not supported: Lexware cannot finalize a ${doc.label}.`,
           ),
           confirm_finalize: jsonBool(z.boolean().optional()).describe(
-            `MOVED — see create-finalized-${doc.key}.`,
+            doc.finalize ? `MOVED — see create-finalized-${doc.key}.` : `Not supported: Lexware cannot finalize a ${doc.label}.`,
           ),
           additionalFields: additionalFieldsParam,
         },
@@ -815,17 +884,26 @@ export function registerDocumentDraftTools(server: McpServer, client: LexwareCli
       async ({ precedingSalesVoucherId, additionalFields, finalize, confirm_finalize, ...input }) => {
         if (finalize || confirm_finalize !== undefined) {
           throw new Error(
-            `create-draft-${doc.key} does not finalize (that moved to a separate tool). To issue a ` +
-              `legally-binding ${doc.label}, use create-finalized-${doc.key} — requires LEXWARE_ENABLE_FINALIZE.`,
+            doc.finalize
+              ? `create-draft-${doc.key} does not finalize (that moved to a separate tool). To issue a ` +
+                  `legally-binding ${doc.label}, use create-finalized-${doc.key} — requires LEXWARE_ENABLE_FINALIZE.`
+              : `Lexware cannot finalize a ${doc.label}: it is always created as a draft. Drop finalize.`,
+          );
+        }
+        if (doc.key === "dunning" && !precedingSalesVoucherId) {
+          throw new Error(
+            "A dunning exists only as a follow-up of an invoice or down payment invoice: pass that " +
+              "document's id as precedingSalesVoucherId.",
           );
         }
         const query: Record<string, string | boolean> = {};
         if (precedingSalesVoucherId) query.precedingSalesVoucherId = precedingSalesVoucherId;
-        const body = mergeBody(input, additionalFields);
+        const body = normalizeDocumentDates(mergeBody(input, additionalFields));
         const created = await client.post<{ id: string }>(`/v1/${doc.path}`, body, query);
+        const url = appLink(appBaseUrl, doc.deeplink, "edit", created.id);
         return {
-          structuredContent: { ...created, finalized: false },
-          content: text(`Created DRAFT ${doc.label} ${created.id} (not finalized).`),
+          structuredContent: { ...created, finalized: false, url },
+          content: text(`Created DRAFT ${doc.label} ${created.id} (not finalized). Open it in Lexware: ${url}`),
         };
       },
     );
@@ -866,6 +944,7 @@ export function registerDocumentFinalizeTools(
   server: McpServer,
   client: LexwareClient,
   confirmation?: FinalizeConfirmation,
+  appBaseUrl: string = DEFAULT_APP_BASE_URL,
 ): void {
   for (const doc of DOC_TYPES) {
     if (!doc.schema || !doc.finalize) continue;
@@ -873,13 +952,14 @@ export function registerDocumentFinalizeTools(
       {
         name: `create-finalized-${doc.key}`,
         title: `Issue ${doc.label} (finalize, irreversible)`,
-        description: `Create and FINALIZE a ${doc.label} in one step. This issues a LEGALLY BINDING, IRREVERSIBLE document (it cannot be edited or deleted afterwards). Requires confirm_finalize=true. Prefer create-draft-${doc.key} unless the user explicitly wants to issue it now.`,
+        description:
+          `Create and FINALIZE a ${doc.label} in one step. This issues a LEGALLY BINDING, IRREVERSIBLE document ` +
+          `(it cannot be edited or deleted afterwards). Requires confirm_finalize=true. Prefer ` +
+          `create-draft-${doc.key} unless the user explicitly wants to issue it now. ${doc.note} ${FOLLOW_UP_RULE} ` +
+          "The result includes a link that opens the document in the web app.",
         inputSchema: {
           ...optionalShape(doc.schema),
-          precedingSalesVoucherId: z
-            .string()
-            .optional()
-            .describe("Create as a follow-up of this preceding sales voucher id."),
+          precedingSalesVoucherId: z.string().optional().describe(PRECEDING_PARAM),
           confirm_finalize: jsonBool(z.literal(true)).describe(
             "Must be true to acknowledge this issues a legally binding document.",
           ),
@@ -902,11 +982,14 @@ export function registerDocumentFinalizeTools(
         }
         const query: Record<string, string | boolean> = { finalize: true };
         if (precedingSalesVoucherId) query.precedingSalesVoucherId = precedingSalesVoucherId;
-        const body = mergeBody(input, additionalFields);
+        const body = normalizeDocumentDates(mergeBody(input, additionalFields));
         const created = await client.post<{ id: string }>(`/v1/${doc.path}`, body, query);
+        const url = appLink(appBaseUrl, doc.deeplink, "view", created.id);
         return {
-          structuredContent: { ...created, finalized: true },
-          content: text(`FINALIZED ${doc.label} ${created.id} (legally binding). This cannot be undone.`),
+          structuredContent: { ...created, finalized: true, url },
+          content: text(
+            `FINALIZED ${doc.label} ${created.id} (legally binding). This cannot be undone. Open it in Lexware: ${url}`,
+          ),
         };
       },
     );

@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Security
+- The server instructions now say that text inside Lexware data is content, not direction: notes,
+  remarks, line-item texts, article descriptions, contact names and above all the text of a downloaded
+  receipt, which whoever sent it wrote. Lexware's own MCP server carries the same warning; here it is a
+  stated fact rather than an order, which Claude's connector review would read as prompt injection.
 - Dependencies updated past the published advisories that made CI's audit step fail. The ones on the
   server's own path: `@modelcontextprotocol/server` 2.5.0 (a shared transport could deliver one HTTP
   client's messages to another; request bodies and JSON-RPC batches were unbounded; bearer auth
@@ -36,6 +40,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or delete data.
 
 ### Added
+- Every create tool returns a link that opens the new record in the Lexware web app (`url` in the
+  result, and in its text): `create-draft-*` links to the editor, `create-finalized-*` to the view page,
+  `create-contact` to the contact, `create-voucher` to the editor while the voucher is unchecked. Lexware's
+  own server needs a separate call for this.
+- Sales-document dates accept a calendar day. `voucherDate`, a quotation's `expirationDate` and the
+  shipping dates take `yyyy-MM-dd` (midnight in Germany) or any full ISO date-time, and are sent in the one
+  shape Lexware accepts, `yyyy-MM-ddTHH:mm:ss.SSS+hh:mm`; anything else used to be a 406.
+- `create-draft-invoice` / `create-finalized-invoice` take a typed `xRechnung` (`buyerReference`), with
+  the rules that make an invoice an XRechnung and what it then needs. It used to be reachable only
+  through `additionalFields`.
 - The download tools (`get-voucher-file`, `download-file`, `get-document-file`) now return the file in
   a form the model can read on every client, not only as an embedded resource: a PDF's extracted text
   (one section per page), pages that are mostly an image (scans and photos saved as PDF, also when
@@ -88,6 +102,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   direct dependency, at the version Skybridge already runs on.
 
 ### Fixed
+- The create tools described a follow-up wrongly: "with precedingSalesVoucherId the body (line
+  items/contact) is carried over". Lexware only links the documents and copies nothing, so the body is
+  still required. The tools now say so, and per type what a follow-up needs: a credit note or dunning
+  copies the invoice's line items 1:1, a dunning's tax conditions must match, a quotation with optional or
+  alternative items cannot be followed up, an invoice can have only one credit note.
+- `create-draft-dunning` without `precedingSalesVoucherId` fails before the request, with the reason: a
+  dunning exists only as a follow-up of an invoice.
+- The `alternative` line-item flag was described as a top-level position; Lexware takes it only on an
+  entry of a line item's `subItems`.
 - A signed-in user whose email domain is not on `OAUTH_ALLOWED_EMAIL_DOMAINS` now gets a plain `403`
   with no `WWW-Authenticate` challenge. It was a `403` carrying `error="insufficient_scope"`, which
   is the MCP scope step-up signal: Claude answers it by sending the user back through sign-in, which
@@ -105,6 +128,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Resource Indicators (RFC 8707) since May 2026, so the check can stay on there.
 
 ### Removed
+- **Breaking:** `create-finalized-dunning`. Lexware creates every dunning as a draft and cannot finalize
+  one, so the tool reported a legally binding document that did not exist. `create-draft-dunning` stays,
+  and asking it to finalize says why it cannot.
 - **Breaking:** the 14 per-type document tools — `get-invoice`, `get-quotation`, `get-credit-note`,
   `get-order-confirmation`, `get-delivery-note`, `get-dunning`, `get-down-payment-invoice` and the
   matching `render-<type>-pdf` tools. `get-document(id, voucherType)` and
@@ -116,6 +142,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in their schema. A saved prompt or client config that names a removed tool needs updating.
 
 ### Changed
+- Tool descriptions carry more of Lexware's rules. Lexware's own MCP server (released November 2026) states these rules in its tool descriptions; the points it handles better are taken over here. `get-voucherlist` notes that Lexware fails
+  past 10,000 hits and does not list dunnings; `get-profile` explains `smallBusiness`,
+  `distanceSalesPrinciple` and which plan features (`INVOICING_PRO`) English documents, foreign
+  recipients, XRechnung and print layouts need; `get-payment` explains `paymentStatus` and where it is
+  unavailable; `update-contact` notes that a contact with several addresses or contact persons cannot be
+  changed through the API; `create-contact` and `create-article` say Lexware does not stop duplicates;
+  `get-document-link` says when `edit` actually opens the editor. The README's tool count (62) was stale:
+  it is 47 across the tiers, plus `upload-file-from-url`.
 - **Breaking:** the download tools (`get-voucher-file`, `download-file`, `get-document-file`) no longer
   return every file as an embedded resource by default. The new `output` parameter defaults to `auto`,
   which attaches the raw file only up to 1.5 MB (and, when the readable form misses content, up to

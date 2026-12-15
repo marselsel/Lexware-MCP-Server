@@ -25,6 +25,16 @@ export const DESTRUCTIVE = { readOnlyHint: false, openWorldHint: true, destructi
 /** Read-only and purely local (no external reach), e.g. building a deeplink string. */
 export const LOCAL_RO = { readOnlyHint: true, openWorldHint: false, destructiveHint: false } as const;
 
+/**
+ * A Lexware web-app permalink, `{app}/permalink/{resource}/{action}/{id}`. `resource` is the
+ * web-app segment (`creditnotes`), not the REST path (`credit-notes`). `edit` opens the editor
+ * only while a sales document is a draft or a bookkeeping voucher is unchecked; past that,
+ * Lexware shows the view page instead.
+ */
+export function appLink(appBaseUrl: string, resource: string, action: "view" | "edit", id: string): string {
+  return `${appBaseUrl}/permalink/${resource}/${action}/${encodeURIComponent(id)}`;
+}
+
 /** Wrap a string as MCP text content. */
 export function text(message: string): [{ type: "text"; text: string }] {
   return [{ type: "text", text: message }];

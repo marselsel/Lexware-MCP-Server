@@ -29,7 +29,10 @@ export function registerReferenceReadTools(server: McpServer, client: LexwareCli
       name: "get-payment",
       title: "Get payment status",
       description:
-        "Get payment information for a voucher/document by its id. NOTE: this is the only payment data the " +
+        "Get the payment status of an invoice, down payment invoice, credit note or bookkeeping voucher by its " +
+        "id: openAmount, paymentStatus (balanced, openRevenue, openExpense), voucherStatus, paidDate (paid and " +
+        "paidoff only) and paymentItems. Not available for drafts, quotations, or credit notes linked to an " +
+        "invoice (error); a voided voucher reads balanced with openAmount 0. NOTE: this is the only payment data the " +
         "public API exposes — there is no general bank-transaction read/assignment endpoint, no DATEV export, " +
         "and tax returns (e.g. USt-Voranmeldung) are not available via the API, so VAT/§13b reconciliation " +
         "can't be fully automated.",

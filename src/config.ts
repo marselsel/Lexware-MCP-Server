@@ -163,7 +163,7 @@ export interface Config {
 }
 
 const DEFAULT_BASE_URL = "https://api.lexware.io";
-const DEFAULT_APP_BASE_URL = "https://app.lexware.de";
+export const DEFAULT_APP_BASE_URL = "https://app.lexware.de";
 const DEFAULT_PORT = 8080;
 
 /** Parse a boolean env value. Accepts true/1/yes/on (case-insensitive). */
