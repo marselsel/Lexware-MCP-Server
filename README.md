@@ -4,16 +4,23 @@
 [![Release](https://img.shields.io/github/v/release/marselsel/Lexware-MCP-Server)](https://github.com/marselsel/Lexware-MCP-Server/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **Status: no longer actively developed.**
+> **Status: maintained again (December 2026).**
 > Since November 2026, Lexware provides its own hosted MCP server:
-> [Lexware MCP](https://www.lexware.de/funktionen/lexware-mcp/). For most people that is
-> now the easier path: no hosting, no API key, sign-in directly with Lexware.
+> [Lexware MCP](https://www.lexware.de/funktionen/lexware-mcp/). If you only read and create
+> documents, that is the easier path: no hosting, no API key, sign-in directly with Lexware.
 >
-> This project stays available under the MIT license and keeps working. There will be no
-> new features or support here. Forks are welcome.
+> This server is for what the official one does not cover:
+> - **Reading receipts.** The official server returns a receipt only as an embedded PDF,
+>   which claude.ai and Claude Cowork never pass to the model, so the assistant cannot see
+>   it. This one returns the PDF's text and scanned pages as images, so a receipt can be
+>   checked against its booking before it is booked.
+> - **Uploading receipts** into Lexware. The official server can only link to the upload area.
+> - Finalizing through separate, confirmation-gated tools; updates that keep a voucher's
+>   attached receipts; server-side totals; webhooks.
 >
-> Thanks to everyone who used it. And a small wink towards Lexware: we were almost half a
-> year earlier. :)
+> It gets security updates and fixes again. Issues, pull requests and forks are welcome.
+>
+> And a small wink towards Lexware: we were almost half a year earlier. :)
 
 An open-source, self-hostable **[MCP](https://modelcontextprotocol.io) server** for the
 [Lexware Office](https://developers.lexware.io/docs/) accounting API. Run your own instance,
