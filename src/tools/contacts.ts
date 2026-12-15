@@ -1,5 +1,6 @@
 import type { McpServer } from "skybridge/server";
 import { z } from "zod";
+import { DEFAULT_APP_BASE_URL } from "../config.js";
 import type { LexwareClient } from "../lexware/client.js";
 import { encodeSearchFilter } from "../lexware/search.js";
 import type { Paged } from "../lexware/types.js";
@@ -14,7 +15,7 @@ import {
   sizeParam,
   versionParam,
 } from "./schemas.js";
-import { DESTRUCTIVE, RO, WRITE, deepMergePatch, mergeAddresses, pagedResult, text } from "./shared.js";
+import { DESTRUCTIVE, RO, WRITE, appLink, deepMergePatch, mergeAddresses, pagedResult, text } from "./shared.js";
 
 /** Read tools for contacts. Always registered. */
 export function registerContactReadTools(server: McpServer, client: LexwareClient): void {
@@ -23,7 +24,9 @@ export function registerContactReadTools(server: McpServer, client: LexwareClien
       name: "list-contacts",
       title: "List contacts",
       description:
-        "List/search contacts (customers and vendors). Optional filters; results are paged (use page/size).",
+        "List/search contacts (customers and vendors). Filters combine with AND; results are paged (use " +
+        "page/size). This is how to find the contactId a document or voucher needs, and how to check that a " +
+        "contact exists before creating one.",
       inputSchema: {
         email: z
           .string()
@@ -31,7 +34,8 @@ export function registerContactReadTools(server: McpServer, client: LexwareClien
           .optional()
           .describe(
             "Substring match, min 3 chars. Case-insensitive; Lexware also accepts SQL-style " +
-              "wildcards, `_` for one character and `%` for any run.",
+              "wildcards, `_` for one character and `%` for any run (a backslash escapes them). " +
+              "Also matches the email addresses of a company's contact persons.",
           ),
         name: z
           .string()
@@ -39,9 +43,9 @@ export function registerContactReadTools(server: McpServer, client: LexwareClien
           .optional()
           .describe(
             "Substring match, min 3 chars. Case-insensitive; Lexware also accepts SQL-style " +
-              "wildcards, `_` for one character and `%` for any run.",
+              "wildcards, `_` for one character and `%` for any run (a backslash escapes them).",
           ),
-        number: jsonNum(z.number().int().optional()).describe("Contact number."),
+        number: jsonNum(z.number().int().optional()).describe("Customer or vendor number."),
         customer: jsonBool(z.boolean().optional()),
         vendor: jsonBool(z.boolean().optional()),
         page: pageParam,
@@ -83,13 +87,20 @@ export function registerContactReadTools(server: McpServer, client: LexwareClien
 }
 
 /** Write tools: create/update a contact. Registered only when the drafts tier is enabled. */
-export function registerContactDraftTools(server: McpServer, client: LexwareClient): void {
+export function registerContactDraftTools(
+  server: McpServer,
+  client: LexwareClient,
+  appBaseUrl: string = DEFAULT_APP_BASE_URL,
+): void {
   server.registerTool(
     {
       name: "create-contact",
       title: "Create contact",
       description:
-        "Create a new contact (customer and/or vendor). Provide roles plus either a person (lastName required) or a company (name required).",
+        "Create a new contact (customer and/or vendor). Provide roles plus either a person (lastName required) or " +
+        "a company (name required). Lexware does not stop duplicates, so look the contact up with list-contacts " +
+        "(name, email or number) first. Contacts cannot be deleted through the API. The result includes a link " +
+        "to the contact in the web app.",
       inputSchema: { ...contactInputShape, additionalFields: additionalFieldsParam },
       annotations: WRITE,
     },
@@ -102,7 +113,11 @@ export function registerContactDraftTools(server: McpServer, client: LexwareClie
         version: 0,
         ...mergeBody(input, additionalFields),
       });
-      return { structuredContent: created, content: text(`Created contact ${created.id}.`) };
+      const url = appLink(appBaseUrl, "contacts", "view", created.id);
+      return {
+        structuredContent: { ...created, url },
+        content: text(`Created contact ${created.id}. Open it in Lexware: ${url}`),
+      };
     },
   );
 
@@ -116,7 +131,8 @@ export function registerContactDraftTools(server: McpServer, client: LexwareClie
         "contact. Nested objects like `company` are merged, so you can set just company.vatRegistrationId (without " +
         "resending the name), or a single address field like addresses.billing[0].countryCode — partial addresses " +
         "are merged into the existing one (street/zip/city are kept). Pass `version` for optimistic locking; omit " +
-        "to use the latest.",
+        "to use the latest. Lexware documents that a contact with several addresses or contact persons cannot " +
+        "be changed through the API; change such a contact in the web app (get-document-link, contacts).",
       inputSchema: {
         id: z.string(),
         version: versionParam("get-contact"),

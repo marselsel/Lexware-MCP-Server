@@ -91,10 +91,10 @@ export function registerTools(
 
   // Draft / write tier (create drafts + non-binding updates).
   if (capabilities.drafts) {
-    registerContactDraftTools(server, client);
+    registerContactDraftTools(server, client, config.lexwareAppBaseUrl);
     registerArticleWriteTools(server, client);
-    registerDocumentDraftTools(server, client);
-    registerVoucherWriteTools(server, client);
+    registerDocumentDraftTools(server, client, config.lexwareAppBaseUrl);
+    registerVoucherWriteTools(server, client, config.lexwareAppBaseUrl);
     registerFileWriteTools(server, client);
     registerUploadTools(server, uploadTickets, config.publicBaseUrl);
   }
@@ -108,7 +108,7 @@ export function registerTools(
 
   // Finalize / sensitive & irreversible tier (off by default).
   if (capabilities.finalize) {
-    registerDocumentFinalizeTools(server, client, finalizeConfirmation);
+    registerDocumentFinalizeTools(server, client, finalizeConfirmation, config.lexwareAppBaseUrl);
     registerArticleDeleteTools(server, client);
     // Event-subscription create + delete are gated here (not drafts): a webhook streams
     // financial events to an arbitrary external URL (exfiltration-capable) and delete can

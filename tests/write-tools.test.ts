@@ -427,6 +427,119 @@ describe("create-finalized-* (finalize tier): the only finalize path", () => {
   });
 });
 
+describe("document create tools: Lexware's rules and the web-app link", () => {
+  it("sends a calendar-day voucherDate in the one shape Lexware accepts", async () => {
+    const post = vi.fn(async () => ({ id: "i1" }));
+    const client = { post } as unknown as LexwareClient;
+    await handlersFor(registerDocumentDraftTools, client)["create-draft-invoice"]({
+      ...docBody,
+      voucherDate: "2026-12-15",
+      shippingConditions: { shippingType: "service", shippingDate: "2026-12-10" },
+    });
+    const body = (post.mock.calls[0] as [string, Record<string, unknown>, unknown])[1];
+    expect(body.voucherDate).toBe("2026-12-15T00:00:00.000+01:00");
+    expect(body.shippingConditions).toEqual({ shippingType: "service", shippingDate: "2026-12-10T00:00:00.000+01:00" });
+  });
+
+  it("returns an edit link for a draft and a view link for a finalized document", async () => {
+    const post = vi.fn(async () => ({ id: "i1" }));
+    const client = { post } as unknown as LexwareClient;
+    const draft = (await handlersFor(registerDocumentDraftTools, client)["create-draft-credit-note"](docBody)) as {
+      structuredContent: { url: string };
+    };
+    expect(draft.structuredContent.url).toBe("https://app.lexware.de/permalink/creditnotes/edit/i1");
+    const issued = (await handlersFor(registerDocumentFinalizeTools, client)["create-finalized-invoice"]({
+      ...docBody,
+      confirm_finalize: true,
+    })) as { structuredContent: { url: string } };
+    expect(issued.structuredContent.url).toBe("https://app.lexware.de/permalink/invoices/view/i1");
+  });
+
+  it("builds the link from the configured web-app base", async () => {
+    const post = vi.fn(async () => ({ id: "q1" }));
+    const client = { post } as unknown as LexwareClient;
+    const handlers: Record<string, Handler> = {};
+    const server = {
+      registerTool(cfg: { name: string }, handler: Handler) {
+        handlers[cfg.name] = handler;
+        return server;
+      },
+    } as unknown as McpServer;
+    registerDocumentDraftTools(server, client, "https://app.example.test");
+    const res = (await handlers["create-draft-quotation"]({ ...docBody, expirationDate: "2026-07-01" })) as {
+      structuredContent: { url: string };
+    };
+    expect(res.structuredContent.url).toBe("https://app.example.test/permalink/quotations/edit/q1");
+  });
+
+  it("refuses a dunning that follows up nothing, before calling Lexware", async () => {
+    const post = vi.fn(async () => ({ id: "d1" }));
+    const client = { post } as unknown as LexwareClient;
+    const handlers = handlersFor(registerDocumentDraftTools, client);
+    await expect(handlers["create-draft-dunning"](docBody)).rejects.toThrow(/precedingSalesVoucherId/);
+    expect(post).not.toHaveBeenCalled();
+    await handlers["create-draft-dunning"]({ ...docBody, precedingSalesVoucherId: "inv-1" });
+    expect((post.mock.calls[0] as [string, unknown, Record<string, unknown>])[2]).toEqual({
+      precedingSalesVoucherId: "inv-1",
+    });
+  });
+
+  it("has no finalize tool for dunnings, and says why when a draft is asked to finalize", async () => {
+    const post = vi.fn(async () => ({ id: "d1" }));
+    const client = { post } as unknown as LexwareClient;
+    expect(handlersFor(registerDocumentFinalizeTools, client)["create-finalized-dunning"]).toBeUndefined();
+    await expect(
+      handlersFor(registerDocumentDraftTools, client)["create-draft-dunning"]({
+        ...docBody,
+        precedingSalesVoucherId: "inv-1",
+        finalize: true,
+      }),
+    ).rejects.toThrow(/cannot finalize a dunning/);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("sends a typed xRechnung block as it is", async () => {
+    const post = vi.fn(async () => ({ id: "i1" }));
+    const client = { post } as unknown as LexwareClient;
+    await handlersFor(registerDocumentDraftTools, client)["create-draft-invoice"]({
+      ...docBody,
+      xRechnung: { buyerReference: "" },
+    });
+    const body = (post.mock.calls[0] as [string, Record<string, unknown>, unknown])[1];
+    expect(body.xRechnung).toEqual({ buyerReference: "" });
+  });
+});
+
+describe("contact and voucher create tools: the web-app link", () => {
+  it("create-contact returns a view link to the new contact", async () => {
+    const post = vi.fn(async () => ({ id: "c1", version: 0 }));
+    const client = { post } as unknown as LexwareClient;
+    const res = (await handlersFor(registerContactDraftTools, client)["create-contact"]({
+      roles: { customer: {} },
+      company: { name: "Beispiel GmbH" },
+    })) as { structuredContent: { id: string; url: string } };
+    expect(res.structuredContent).toMatchObject({ id: "c1", url: "https://app.lexware.de/permalink/contacts/view/c1" });
+  });
+
+  it("create-voucher links an unchecked voucher to the editor and an open one to its view page", async () => {
+    const post = vi.fn(async () => ({ id: "v1" }));
+    const client = { post } as unknown as LexwareClient;
+    const handlers = handlersFor(registerVoucherWriteTools, client);
+    const unchecked = (await handlers["create-voucher"]({
+      type: "purchaseinvoice",
+      voucherStatus: "unchecked",
+      voucherDate: "2026-06-12T00:00:00.000+02:00",
+    })) as { structuredContent: { url: string } };
+    expect(unchecked.structuredContent.url).toBe("https://app.lexware.de/permalink/vouchers/edit/v1");
+    const open = (await handlers["create-voucher"]({
+      type: "purchaseinvoice",
+      voucherStatus: "open",
+      voucherDate: "2026-06-12T00:00:00.000+02:00",
+    })) as { structuredContent: { url: string } };
+    expect(open.structuredContent.url).toBe("https://app.lexware.de/permalink/vouchers/view/v1");
+  });
+});
+
 describe("delete tools: idempotent (a retried delete that already succeeded returns 404)", () => {
   it("delete-article reports deleted with alreadyAbsent=false on a real delete", async () => {
     const request = vi.fn(async () => undefined);

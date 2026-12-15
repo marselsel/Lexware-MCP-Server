@@ -1,8 +1,9 @@
 import type { McpServer } from "skybridge/server";
 import { z } from "zod";
+import { DEFAULT_APP_BASE_URL } from "../config.js";
 import type { LexwareClient } from "../lexware/client.js";
 import { additionalFieldsParam, mergeBody, versionParam, voucherInputShape, voucherUpdateShape } from "./schemas.js";
-import { DESTRUCTIVE, WRITE, decodeBase64Strict, deepMergePatch, text } from "./shared.js";
+import { DESTRUCTIVE, WRITE, appLink, decodeBase64Strict, deepMergePatch, text } from "./shared.js";
 
 /** Voucher statuses lexoffice DERIVES from payments — re-sending them on PUT is rejected (invalid_value). */
 const DERIVED_VOUCHER_STATUSES = new Set(["paid", "paidoff", "voided", "transferred", "sepadebit"]);
@@ -12,14 +13,18 @@ const DERIVED_VOUCHER_STATUSES = new Set(["paid", "paidoff", "voided", "transfer
  * transactions). Reads live in documents.ts (get-voucher, get-voucherlist).
  * Registered with the drafts tier.
  */
-export function registerVoucherWriteTools(server: McpServer, client: LexwareClient): void {
+export function registerVoucherWriteTools(
+  server: McpServer,
+  client: LexwareClient,
+  appBaseUrl: string = DEFAULT_APP_BASE_URL,
+): void {
   server.registerTool(
     {
       name: "create-voucher",
       title: "Create voucher",
       description:
-        "Create a bookkeeping voucher (a manually-booked sales/purchase transaction). Returns the new id. " +
-        "To attach a receipt afterwards, use upload-voucher-file.",
+        "Create a bookkeeping voucher (a manually-booked sales/purchase transaction). Returns the new id and a " +
+        "link to the voucher in the web app. To attach a receipt afterwards, use upload-voucher-file.",
       inputSchema: { ...voucherInputShape, additionalFields: additionalFieldsParam },
       annotations: WRITE,
     },
@@ -32,7 +37,13 @@ export function registerVoucherWriteTools(server: McpServer, client: LexwareClie
         body.useCollectiveContact = false;
       }
       const created = await client.post<{ id: string }>("/v1/vouchers", body);
-      return { structuredContent: created, content: text(`Created voucher ${created.id}.`) };
+      // An unchecked voucher still needs booking, which happens in the editor; an open one
+      // is done, and Lexware would show its view page for "edit" anyway.
+      const url = appLink(appBaseUrl, "vouchers", body.voucherStatus === "unchecked" ? "edit" : "view", created.id);
+      return {
+        structuredContent: { ...created, url },
+        content: text(`Created voucher ${created.id}. Open it in Lexware: ${url}`),
+      };
     },
   );
 
