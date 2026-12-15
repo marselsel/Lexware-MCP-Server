@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Security
+- Dependencies updated past the published advisories that made CI's audit step fail. The ones on the
+  server's own path: `@modelcontextprotocol/server` 2.5.0 (a shared transport could deliver one HTTP
+  client's messages to another; request bodies and JSON-RPC batches were unbounded; bearer auth
+  accepted tokens issued for another service), `body-parser` 2.4.0, `hono`, `ip-address` (gaps in
+  the address classification an SSRF check relies on) and `fast-uri`. Also `handlebars`,
+  `cross-spawn` and `brace-expansion`, plus `minimatch` 11.0.8+ through an `overrides` entry: only
+  Skybridge's CLI (`@oclif/core`, `nodemon`) reaches it, and no release in its 10.x range has the fix.
+  `npm audit` now reports no vulnerabilities, dev dependencies included.
 - `npm start` now sets `NODE_ENV=production`. Without it Skybridge also mounted its devtools and a
   Vite dev server — unauthenticated, CORS-open, on every interface — so the README's "Without
   Docker" path ran a dev server in production. `/mcp` stayed gated; the Docker image was never
@@ -114,6 +122,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   5 MB); above that the result carries the readable form and a note instead. A client that relies on
   the embedded resource for large files (e.g. one that saves every download to disk) must pass
   `output="resource"`, which returns exactly the previous shape at any size.
+- Dependencies: `unpdf` 3.1 (page images and text extraction unchanged; the image check in CI covers
+  it), Skybridge 2.1.3, `jose` 6.3, `zod` 4.6.7, `@napi-rs/canvas` 1.2.1, and `actions/setup-node`
+  7.2.0 in CI. Skybridge 2.1 no longer depends on the 1.x SDK, so `@modelcontextprotocol/sdk` is
+  gone from `node_modules` altogether (see the next entry).
 - Nothing imports `@modelcontextprotocol/sdk` (the 1.x SDK) any more, and a test enforces it.
   skybridge 2 runs on the v2 packages but still *depends* on 1.x, so 1.x stays hoisted in
   `node_modules` and importing it resolves and typechecks while the running code is the v2 surface.
